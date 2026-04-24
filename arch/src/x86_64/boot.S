@@ -2,15 +2,51 @@
 .section .multiboot_header, "aw"
 .align 8
 multiboot2_header:
-    .long 0xE85250D6
-    .long 0
+    /* Magic number */
+    .long 0xE85250D6                /* MULTIBOOT2_HEADER_MAGIC */
+    /* Architecture: i386 (0) */
+    .long 0                         /* MULTIBOOT_ARCHITECTURE_I386 */
+    /* Header length */
     .long multiboot2_header_end - multiboot2_header
+    /* Checksum */
     .long -(0xE85250D6 + 0 + (multiboot2_header_end - multiboot2_header))
-    /* end tag */
+
+    /* Information request tag (optional) */
     .align 8
-    .word 0
-    .word 0
-    .long 8
+    .word 1                         /* type: information request */
+    .word 0                         /* flags: not optional */
+    .long 24                        /* size */
+    .long 4                         /* request: basic memory info */
+    .long 6                         /* request: memory map */
+    .long 8                         /* request: framebuffer info */
+
+    /* Address tag (optional - tells bootloader where to load) */
+    /* Not needed for ELF, bootloader reads ELF headers */
+
+    /* Entry address tag (optional) */
+    /* Not needed for ELF, bootloader reads ELF entry point */
+
+    /* Console flags tag (optional) */
+    .align 8
+    .word 4                         /* type: console flags */
+    .word 0                         /* flags */
+    .long 12                        /* size */
+    .long 0x2                       /* EGA text support required */
+
+    /* Framebuffer tag (optional - request text mode) */
+    .align 8
+    .word 5                         /* type: framebuffer */
+    .word 0                         /* flags */
+    .long 20                        /* size */
+    .long 0                         /* width: 0 = no preference */
+    .long 0                         /* height: 0 = no preference */
+    .long 0                         /* depth: 0 = no preference */
+
+    /* End tag */
+    .align 8
+    .word 0                         /* type: end */
+    .word 0                         /* flags */
+    .long 8                         /* size */
 multiboot2_header_end:
 
 /* 32-bit boot code: set up page tables and enter long mode */

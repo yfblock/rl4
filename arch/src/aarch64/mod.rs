@@ -66,6 +66,11 @@ pub fn init() {
     extern "C" { fn vectors(); }
     unsafe {
         core::arch::asm!("msr vbar_el1, {}", in(reg) vectors as u64);
+        
+        // Enable user-mode access to virtual counter (CNTVCT_EL0)
+        // CNTKCTL_EL1: EL0VCTEN (bit 1) = 1, EL0PCTEN (bit 0) = 1
+        core::arch::asm!("msr cntkctl_el1, {}", in(reg) 0x3u64);
+        
         core::arch::asm!("isb");
     }
 }

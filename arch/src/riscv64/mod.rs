@@ -62,6 +62,10 @@ pub fn init() {
     unsafe {
         core::arch::asm!("csrw sscratch, zero");
         core::arch::asm!("csrw stvec, {}", in(reg) trap_entry as *const () as usize);
+        
+        // Enable user-mode access to cycle, time, and instret counters
+        // scounteren: CY (bit 0) = 1, TM (bit 1) = 1, IR (bit 2) = 1
+        core::arch::asm!("csrw scounteren, {}", in(reg) 0x7u64);
     }
 }
 

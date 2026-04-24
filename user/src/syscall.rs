@@ -241,6 +241,32 @@ pub fn get_timer_freq() -> u64 {
     unsafe { raw::sc0(SYS_GET_TIMER_FREQ) }
 }
 
+/// Read CPU cycle counter directly (no syscall overhead)
+#[inline(always)]
+pub fn read_cycles() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let lo: u32;
+        let hi: u32;
+        core::arch::asm!("rdtsc", out("eax") lo, out("edx") hi, options(nostack, nomem));
+        ((hi as u64) << 32) | (lo as u64)
+    }
+    
+    #[cfg(target_arch = "riscv64")]
+    unsafe {
+        let cycles: u64;
+        core::arch::asm!("rdcycle {}", out(reg) cycles, options(nostack, nomem));
+        cycles
+    }
+    
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let cycles: u64;
+        core::arch::asm!("mrs {}, cntvct_el0", out(reg) cycles, options(nostack, nomem));
+        cycles
+    }
+}
+
 /// Returns (ret, total_ticks, iterations).
 pub fn ipc_bench(iterations: u64) -> (u64, u64, u64) {
     unsafe { raw::sc1_ret3(SYS_IPC_BENCH, iterations) }

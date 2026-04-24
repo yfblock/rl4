@@ -4,6 +4,7 @@ SECTIONS
 {
     . = 1M;
 
+    /* Multiboot2 header MUST be in the first 32KB of the file */
     .multiboot_header : ALIGN(8)
     {
         KEEP(*(.multiboot_header))
@@ -28,6 +29,7 @@ SECTIONS
     .data : ALIGN(4K)
     {
         *(.data .data.*)
+        *(.got .got.*)
     }
 
     .bss : ALIGN(4K)

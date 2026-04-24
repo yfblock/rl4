@@ -40,10 +40,17 @@ pub fn start_init_process() -> ! {
     serial_println!("[user] Code mapped at {:#x}..{:#x}",
         USER_CODE_VADDR, USER_CODE_VADDR + (num_code_pages as u64) * PAGE_SIZE);
 
-    let stack_frame = mem::alloc_frame().expect("no frame for user stack");
-    map_page(USER_STACK_VADDR - PAGE_SIZE, stack_frame,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER);
-    serial_println!("[user] Stack mapped at {:#x}", USER_STACK_VADDR - PAGE_SIZE);
+    // Allocate 16KB stack (4 pages) for user process
+    const USER_STACK_PAGES: u64 = 4;
+    for i in 0..USER_STACK_PAGES {
+        let stack_frame = mem::alloc_frame().expect("no frame for user stack");
+        map_page(USER_STACK_VADDR - (i + 1) * PAGE_SIZE, stack_frame,
+            PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER);
+    }
+    serial_println!("[user] Stack mapped at {:#x}..{:#x} ({} KB)", 
+        USER_STACK_VADDR - USER_STACK_PAGES * PAGE_SIZE,
+        USER_STACK_VADDR,
+        USER_STACK_PAGES * 4);
 
     setup_initial_caps();
 

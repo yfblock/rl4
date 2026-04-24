@@ -20,6 +20,7 @@ else
 endif
 
 KERNEL   := target/$(TARGET)/debug/kernel
+KERNEL_BIN:= target/kernel.bin
 USER_ELF := user/target/$(USER_TARGET)/debug/user
 USER_BIN := target/user.bin
 ISO      := rl4.iso
@@ -27,6 +28,9 @@ ISO      := rl4.iso
 .PHONY: all build run clean user-bin iso
 
 all: build
+	rust-objcopy --binary-architecture=$(ARCH) -O binary $(KERNEL) $(KERNEL_BIN) 2>/dev/null || \
+		objcopy -O binary $(KERNEL) $(KERNEL_BIN)
+	scp $(KERNEL) yfblock@gmk.alexbd.cn:/srv/tftp/kernel.bin
 
 user-bin:
 	@mkdir -p target
@@ -58,6 +62,15 @@ else ifeq ($(ARCH),aarch64)
 run: build
 	$(QEMU) -machine virt -cpu cortex-a57 -kernel $(KERNEL) -nographic -no-reboot
 endif
+
+restart:
+	cd ../auto-restart/ && .venv/bin/python mijia_plug.py off --name "yutai_socket"
+	sleep 0.2
+	cd ../auto-restart/ && .venv/bin/python mijia_plug.py on --name "yutai_socket"
+
+monitor:
+	ssh -t yfblock@gmk.alexbd.cn minicom -D /dev/ttyUSB0
+	cd ../auto-restart/ && .venv/bin/python mijia_plug.py off --name "yutai_socket"
 
 clean:
 	cargo clean

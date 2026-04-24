@@ -37,6 +37,14 @@ pub fn init() {
     gdt::init();
     idt::init();
     pic::init();
+    
+    // Clear TSD bit in CR4 to allow user-mode RDTSC
+    unsafe {
+        let mut cr4: u64;
+        core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
+        cr4 &= !(1 << 2); // Clear TSD (bit 2)
+        core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nomem, nostack));
+    }
 }
 
 pub fn console_init() {
@@ -52,6 +60,11 @@ pub fn console_init() {
 
 pub fn console_putchar(ch: u8) {
     let com1: u16 = 0x3F8;
+    // Convert \n to \r\n for proper terminal display
+    if ch == b'\n' {
+        while inb(com1 + 5) & 0x20 == 0 {}
+        outb(com1, b'\r');
+    }
     while inb(com1 + 5) & 0x20 == 0 {}
     outb(com1, ch);
 }
@@ -73,13 +86,30 @@ pub fn get_ticks() -> u64 {
 
 pub fn get_timer_freq() -> u64 {
     const PIT_HZ: u64 = 1_193_182;
+    // Timeout: ~500ms worth of TSC ticks at assumed 3GHz
+    const TIMEOUT_TICKS: u64 = 1_500_000_000;
+    
     let old_gate = inb(0x61);
     outb(0x61, (old_gate & 0xFC) | 0x01);
     outb(0x43, 0xB0); // ch2, lo/hi, mode 0 (one-shot)
     outb(0x42, 0xFF);
     outb(0x42, 0xFF); // count = 65535
+    
     let start = get_ticks();
-    while inb(0x61) & 0x20 == 0 {}
+    
+    // Wait for PIT with TSC-based timeout
+    loop {
+        if inb(0x61) & 0x20 != 0 {
+            break;
+        }
+        let now = get_ticks();
+        if now.wrapping_sub(start) > TIMEOUT_TICKS {
+            // PIT not working, use fallback frequency estimate
+            outb(0x61, old_gate);
+            return 3_000_000_000; // Assume 3 GHz as fallback
+        }
+    }
+    
     let end = get_ticks();
     outb(0x61, old_gate);
     (end - start) * PIT_HZ / 65535

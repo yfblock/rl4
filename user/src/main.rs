@@ -142,19 +142,31 @@ fn throughput(iters: u64, total_ticks: u64, freq: u64) -> u64 {
     iters.saturating_mul(freq) / total_ticks
 }
 
-fn print_bench(label: &str, iters: u64, total: u64, freq: u64) {
-    let avg_ticks = total / iters;
-    let avg_ns = ticks_to_ns(avg_ticks, freq);
-    let ops = throughput(iters, total, freq);
+struct BenchResult {
+    label: &'static str,
+    iters: u64,
+    total_cycles: u64,
+    total_ticks: u64,
+}
 
-    println!("--- {} ---", label);
-    println!("  iterations:  {}", iters);
+fn print_bench_result(r: &BenchResult, freq: u64) {
+    let avg_cycles = r.total_cycles / r.iters;
+    let avg_ticks = r.total_ticks / r.iters;
+    let avg_ns = ticks_to_ns(avg_ticks, freq);
+    let ops = throughput(r.iters, r.total_ticks, freq);
+
+    println!("--- {} ---", r.label);
+    println!("  iterations:  {}", r.iters);
+    println!("  latency:     {} cycles", avg_cycles);
     println!("  latency:     {} ticks  ({} ns)", avg_ticks, avg_ns);
     println!("  throughput:  {} ops/sec", ops);
 }
 
 fn run_benchmarks() {
+    println!("[bench] Starting benchmarks...");
+    println!("[bench] Getting timer frequency...");
     let freq = syscall::get_timer_freq();
+    println!("[bench] Timer freq: {} Hz", freq);
 
     println!();
     println!("========================================");
@@ -163,29 +175,60 @@ fn run_benchmarks() {
     println!("========================================");
     println!();
 
-    // --- Null syscall latency ---
+    // --- Null syscall latency (measure both cycles and ticks) ---
+    println!("[bench] Starting null syscall test...");
     const NULL_ITERS: u64 = 10000;
+    println!("[bench] Reading initial cycles...");
+    let c0 = syscall::read_cycles();
+    println!("[bench] c0 = {}", c0);
+    println!("[bench] Reading initial ticks...");
     let t0 = syscall::get_ticks();
+    println!("[bench] t0 = {}", t0);
+    println!("[bench] Running {} iterations...", NULL_ITERS);
     for _ in 0..NULL_ITERS {
         syscall::yield_cpu();
     }
+    println!("[bench] Done iterations");
     let t1 = syscall::get_ticks();
-    let null_total = t1.wrapping_sub(t0);
-    let null_avg = null_total / NULL_ITERS;
-    print_bench("Null Syscall (SYS_YIELD)", NULL_ITERS, null_total, freq);
+    let c1 = syscall::read_cycles();
+    println!("[bench] c1 = {}, t1 = {}", c1, t1);
+    
+    let null_result = BenchResult {
+        label: "Null Syscall (SYS_YIELD)",
+        iters: NULL_ITERS,
+        total_cycles: c1.wrapping_sub(c0),
+        total_ticks: t1.wrapping_sub(t0),
+    };
+    print_bench_result(&null_result, freq);
     println!();
 
-    // --- IPC endpoint ping-pong ---
+    // --- IPC endpoint ping-pong (uses kernel-side timing) ---
     const IPC_ITERS: u64 = 10000;
-    let (ret, ipc_total, ipc_done) = syscall::ipc_bench(IPC_ITERS);
-    if ret == 0 {
-        let ipc_avg = ipc_total / ipc_done;
-        print_bench("IPC Endpoint Ping-Pong", ipc_done, ipc_total, freq);
-        if null_avg > 0 {
-            let oh_ticks = ipc_avg.saturating_sub(null_avg * 2);
-            let oh_ns = ticks_to_ns(oh_ticks, freq);
-            println!("  ipc overhead vs 2x null: {} ticks ({} ns)", oh_ticks, oh_ns);
-        }
+    let c0_ipc = syscall::read_cycles();
+    let (ret, ipc_ticks, ipc_done) = syscall::ipc_bench(IPC_ITERS);
+    let c1_ipc = syscall::read_cycles();
+    
+    let ipc_result = if ret == 0 {
+        Some(BenchResult {
+            label: "IPC Endpoint Ping-Pong",
+            iters: ipc_done,
+            total_cycles: c1_ipc.wrapping_sub(c0_ipc),
+            total_ticks: ipc_ticks,
+        })
+    } else {
+        None
+    };
+    
+    if let Some(ref r) = ipc_result {
+        print_bench_result(r, freq);
+        let null_avg_cycles = null_result.total_cycles / null_result.iters;
+        let ipc_avg_cycles = r.total_cycles / r.iters;
+        let oh_cycles = ipc_avg_cycles.saturating_sub(null_avg_cycles * 2);
+        let null_avg_ticks = null_result.total_ticks / null_result.iters;
+        let ipc_avg_ticks = r.total_ticks / r.iters;
+        let oh_ticks = ipc_avg_ticks.saturating_sub(null_avg_ticks * 2);
+        let oh_ns = ticks_to_ns(oh_ticks, freq);
+        println!("  ipc overhead vs 2x null: {} cycles, {} ticks ({} ns)", oh_cycles, oh_ticks, oh_ns);
     } else {
         println!("--- IPC Endpoint Ping-Pong: FAILED (err={}) ---", ret);
     }
@@ -193,28 +236,50 @@ fn run_benchmarks() {
 
     // --- Notification signal+wait round-trip ---
     const NTFN_ITERS: u64 = 10000;
-    let (ret2, ntfn_total, ntfn_done) = syscall::ntfn_bench(NTFN_ITERS);
-    if ret2 == 0 {
-        print_bench("Notification Signal+Wait", ntfn_done, ntfn_total, freq);
+    let c0_ntfn = syscall::read_cycles();
+    let (ret2, ntfn_ticks, ntfn_done) = syscall::ntfn_bench(NTFN_ITERS);
+    let c1_ntfn = syscall::read_cycles();
+    
+    let ntfn_result = if ret2 == 0 {
+        Some(BenchResult {
+            label: "Notification Signal+Wait",
+            iters: ntfn_done,
+            total_cycles: c1_ntfn.wrapping_sub(c0_ntfn),
+            total_ticks: ntfn_ticks,
+        })
+    } else {
+        None
+    };
+    
+    if let Some(ref r) = ntfn_result {
+        print_bench_result(r, freq);
     } else {
         println!("--- Notification Signal+Wait: FAILED (err={}) ---", ret2);
     }
     println!();
 
-    // --- Summary table ---
-    if ret == 0 && ret2 == 0 {
-        let ipc_avg = ipc_total / ipc_done;
-        let ntfn_avg = ntfn_total / ntfn_done;
+    // --- Summary table (with both cycles and time) ---
+    if let (Some(ref ipc_r), Some(ref ntfn_r)) = (&ipc_result, &ntfn_result) {
+        let null_avg_cycles = null_result.total_cycles / null_result.iters;
+        let null_avg_ticks = null_result.total_ticks / null_result.iters;
+        let ipc_avg_cycles = ipc_r.total_cycles / ipc_r.iters;
+        let ipc_avg_ticks = ipc_r.total_ticks / ipc_r.iters;
+        let ntfn_avg_cycles = ntfn_r.total_cycles / ntfn_r.iters;
+        let ntfn_avg_ticks = ntfn_r.total_ticks / ntfn_r.iters;
+        
         println!("--- Summary ---");
-        println!("  {:.<28} {:>6} ticks {:>8} ns {:>10} ops/s",
-            "null syscall", null_avg, ticks_to_ns(null_avg, freq),
-            throughput(NULL_ITERS, null_total, freq));
-        println!("  {:.<28} {:>6} ticks {:>8} ns {:>10} ops/s",
-            "IPC roundtrip", ipc_avg, ticks_to_ns(ipc_avg, freq),
-            throughput(ipc_done, ipc_total, freq));
-        println!("  {:.<28} {:>6} ticks {:>8} ns {:>10} ops/s",
-            "notification roundtrip", ntfn_avg, ticks_to_ns(ntfn_avg, freq),
-            throughput(ntfn_done, ntfn_total, freq));
+        println!("  {:.<28} {:>8} cycles {:>6} ticks {:>8} ns {:>10} ops/s",
+            "null syscall", null_avg_cycles, null_avg_ticks, 
+            ticks_to_ns(null_avg_ticks, freq),
+            throughput(null_result.iters, null_result.total_ticks, freq));
+        println!("  {:.<28} {:>8} cycles {:>6} ticks {:>8} ns {:>10} ops/s",
+            "IPC roundtrip", ipc_avg_cycles, ipc_avg_ticks,
+            ticks_to_ns(ipc_avg_ticks, freq),
+            throughput(ipc_r.iters, ipc_r.total_ticks, freq));
+        println!("  {:.<28} {:>8} cycles {:>6} ticks {:>8} ns {:>10} ops/s",
+            "notification roundtrip", ntfn_avg_cycles, ntfn_avg_ticks,
+            ticks_to_ns(ntfn_avg_ticks, freq),
+            throughput(ntfn_r.iters, ntfn_r.total_ticks, freq));
     }
     println!();
     println!("========================================");
